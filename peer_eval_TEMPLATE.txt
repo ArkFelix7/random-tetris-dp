@@ -1,0 +1,24 @@
+CS 590 Fall 2026 -- Project 2 (peer eval)
+(Submit individually to "Project 2 (peer eval)". Fill in honestly; ratings are integers summing to 30.)
+
+1) Team members (including yourself):
+   - ______________________  (me)
+   - ______________________
+   - ______________________
+
+2) Responsibilities:
+   - ____________:
+   - ____________:
+   - ____________:
+
+3) Were teammates cooperative?
+   - ____________:
+   - ____________:
+
+4) Effort ratings (integers, sum = 30):
+   - ____________: __
+   - ____________: __
+   - ____________: __
+
+5) Other issues relevant to evaluating relative contributions:
+

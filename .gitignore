@@ -1,0 +1,16 @@
+# Course handout (instructor's material)
+project2-F2026.pdf
+
+# Build products and run files
+code/tetris
+tetris
+input.txt
+output.txt
+*.o
+
+# LaTeX / OS clutter
+*.aux
+*.log
+*.out
+.DS_Store
+__pycache__/

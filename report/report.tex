@@ -1,0 +1,416 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{algorithm}
+\usepackage[noend]{algpseudocode}
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric}
+\usepackage[font=small,skip=4pt]{caption}
+\usepackage{hyperref}
+\setlength{\parskip}{0.5em}
+\setlength{\parindent}{0pt}
+
+\newcommand{\Win}{\mathrm{Win}}
+\newcommand{\inc}{\operatorname{raise}}
+
+\title{Project 2: Dynamic Programming\\[0.3em]\large Probability of Winning Randomized Tetris}
+\author{CS 590, Fall 2026 \\ Group members: \underline{\hspace{8cm}}}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+\section*{Setting and notation}
+
+The play area has width $w$ (columns) and height $h$ (rows), and $\ell$ lines
+are needed to win. Each block lands in one of the $w$ columns, each with
+probability $1/w$, and raises that column's height by one. Rows are never
+removed, so the number of complete rows is simply the height of the shortest
+column. The game is \textbf{won} as soon as the shortest column has height
+$\ge \ell$, and \textbf{lost} as soon as some column reaches height $h$.
+
+\textbf{Board state.} Only the column heights matter, so a board is a vector
+$b = (b_1,\dots,b_w)$ with $0 \le b_i \le h$. Because every column is equally
+likely to receive the next block, permuting the columns does not change the
+probability of winning. We therefore store every board with its heights in
+non-decreasing order, $b_1 \le b_2 \le \dots \le b_w$ (a \emph{sorted
+configuration}). Then $b_1$ is the number of complete rows and $b_w$ is the
+tallest column. Following the project hint, a sorted configuration can be
+encoded as the $w$-digit base-$(h{+}1)$ number $(b_1 b_2 \dots b_w)_{h+1}$.
+Our C++ code uses the equivalent key ``string of $w$ heights'', which cannot
+overflow when $(h+1)^w > 2^{64}$.
+
+\textbf{Dropping a block.} Let the distinct heights present in $b$ be
+$v_1 < v_2 < \dots < v_k$ and let $n_b(v)$ be the number of columns of height
+$v$. A block lands in a column of height $v$ with probability $n_b(v)/w$, and
+all of those columns give the same sorted board, which we write
+$\inc(b, v)$: the \emph{last} column of height $v$ is raised to $v+1$, so the
+board stays sorted.
+
+\textbf{Simultaneous win and loss.} The last block can complete the
+$\ell$-th row and reach the top on the same drop only when $w = 1$ and
+$\ell = h$. In that case we count the completed lines, so the game is won.
+For $w \ge 2$ this can never happen. If the shortest column has just reached
+$\ell = h$, every column has height $h$, so some column must have reached $h$
+on an earlier drop, and the game was already lost then.
+
+\section{Breaking a problem into smaller instances}
+
+Let $\Win(b)$ be the probability of winning when play continues from board
+$b$. The original problem is $\Win(\mathbf{0})$, where $\mathbf{0}$ is the
+empty board.
+
+From a board $b$ where the game is still going, the next block lands in a
+column of height $v$ with probability $n_b(v)/w$ and leaves the board
+$\inc(b,v)$. The rest of the game depends only on this new board, not on how
+we reached it, because each block's column is chosen independently of the
+past. So the subproblem is ``the probability of winning from $\inc(b,v)$'',
+the same question asked about a board with \emph{one more block}. By the law
+of total probability (conditioning on where the next block lands), the answer
+for $b$ is the weighted average of those answers, each weighted by the chance
+of that drop:
+\[
+  \Win(b) = \sum_{v \in \{v_1,\dots,v_k\}} \frac{n_b(v)}{w}\,\Win(\inc(b,v)).
+\]
+
+\textbf{Why this breakdown makes sense.}
+\begin{itemize}[nosep]
+  \item \emph{It makes progress.} Each subproblem has exactly one more block,
+        and a game can last at most $w(h-1)+1$ drops before a column reaches
+        height $h$. Every chain of subproblems therefore reaches a base case.
+  \item \emph{Subproblems overlap heavily}, which is why dynamic programming
+        pays off. The same board is reached by many different drop orders.
+        In the $4\times 2$, $\ell=2$ example, board $(1,2)$ is reached from
+        both $(1,1)$ and $(0,2)$, and every later board is reached from more
+        than one earlier board. Plain recursion would recompute each shared
+        board once for every path to it, and the number of paths grows
+        exponentially. Memoization solves each board once.
+  \item \emph{Sorting shrinks the state space without changing the answer.}
+        Boards that are permutations of each other have equal win
+        probabilities, so we keep one representative of each. This cuts the
+        number of states from about $h^w$ (ordered height vectors) to
+        $\binom{w+h-1}{w}$ (multisets). It also merges equal columns into a
+        single transition with weight $n_b(v)/w$, so each state has
+        $k \le \min(w,h)$ successors instead of $w$.
+\end{itemize}
+
+\section{Recurrence}
+
+For a sorted configuration $b$ (so $b_1=\min$ and $b_w=\max$):
+\[
+\Win(b) =
+\begin{cases}
+  1 & \text{if } b_1 \ge \ell \quad \text{(at least $\ell$ complete rows: won)}\\[2pt]
+  0 & \text{if } b_1 < \ell \text{ and } b_w = h \quad \text{(top reached: lost)}\\[2pt]
+  \displaystyle\sum_{v \,\in\, \{b_1,\dots,b_w\}} \frac{n_b(v)}{w}\;\Win\bigl(\inc(b, v)\bigr)
+  & \text{otherwise,}
+\end{cases}
+\]
+where the sum runs over the \emph{distinct} heights $v$ in $b$. In the third
+case every $v \le b_w < h$, so $\inc(b,v)$ is a valid board. The answer is
+$\Win(0,0,\dots,0)$.
+
+\textbf{Example ($w=2,h=4,\ell=2$).} $\Win(2,2)=\Win(2,3)=1$ and
+$\Win(0,4)=\Win(1,4)=0$. Then $\Win(1,3)=\tfrac12\Win(2,3)+\tfrac12\Win(1,4)=\tfrac12$,
+$\Win(1,2)=\tfrac12\Win(2,2)+\tfrac12\Win(1,3)=\tfrac34$,
+$\Win(0,3)=\tfrac12\Win(1,3)+\tfrac12\Win(0,4)=\tfrac14$,
+$\Win(1,1)=\Win(1,2)=\tfrac34$,
+$\Win(0,2)=\tfrac12\Win(1,2)+\tfrac12\Win(0,3)=\tfrac12$,
+$\Win(0,1)=\tfrac12\Win(1,1)+\tfrac12\Win(0,2)=\tfrac58$, and
+$\Win(0,0)=\Win(0,1)=\mathbf{0.625}$, matching the project handout. Figure~\ref{fig:dag} shows the whole subproblem graph.
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[
+  x=2.35cm, y=1.25cm,
+  st/.style={draw, rounded corners=2pt, minimum width=1.55cm, minimum height=0.8cm,
+             align=center, font=\small, fill=white},
+  win/.style={st, fill=blue!18, draw=blue!60!black},
+  loss/.style={st, fill=red!15, draw=red!60!black},
+  ed/.style={-{Stealth[length=2mm]}, semithick},
+  lab/.style={font=\scriptsize, fill=white, inner sep=1pt}]
+  % level n = total number of blocks
+  \foreach \n in {0,...,5} \node[font=\footnotesize\itshape, gray] at (\n, 2.2) {$n=\n$};
+  \node[st]   (00) at (0, 0)    {$(0,0)$\\ $\tfrac58$};
+  \node[st]   (01) at (1, 0)    {$(0,1)$\\ $\tfrac58$};
+  \node[st]   (11) at (2, 0.75) {$(1,1)$\\ $\tfrac34$};
+  \node[st]   (02) at (2,-0.75) {$(0,2)$\\ $\tfrac12$};
+  \node[st]   (12) at (3, 0.75) {$(1,2)$\\ $\tfrac34$};
+  \node[st]   (03) at (3,-0.75) {$(0,3)$\\ $\tfrac14$};
+  \node[win]  (22) at (4, 1.5)  {$(2,2)$\\ won: 1};
+  \node[st]   (13) at (4, 0)    {$(1,3)$\\ $\tfrac12$};
+  \node[loss] (04) at (4,-1.5)  {$(0,4)$\\ lost: 0};
+  \node[win]  (23) at (5, 0.75) {$(2,3)$\\ won: 1};
+  \node[loss] (14) at (5,-0.75) {$(1,4)$\\ lost: 0};
+  \draw[ed] (00) -- node[lab, above] {1} (01);
+  \draw[ed] (01) -- node[lab, above] {$\tfrac12$} (11);
+  \draw[ed] (01) -- node[lab, below] {$\tfrac12$} (02);
+  \draw[ed] (11) -- node[lab, above] {1} (12);
+  \draw[ed] (02) -- node[lab, pos=0.35, above] {$\tfrac12$} (12);
+  \draw[ed] (02) -- node[lab, below] {$\tfrac12$} (03);
+  \draw[ed] (12) -- node[lab, above] {$\tfrac12$} (22);
+  \draw[ed] (12) -- node[lab, pos=0.35, above] {$\tfrac12$} (13);
+  \draw[ed] (03) -- node[lab, pos=0.35, below] {$\tfrac12$} (13);
+  \draw[ed] (03) -- node[lab, below] {$\tfrac12$} (04);
+  \draw[ed] (13) -- node[lab, above] {$\tfrac12$} (23);
+  \draw[ed] (13) -- node[lab, below] {$\tfrac12$} (14);
+\end{tikzpicture}
+\caption{The subproblem graph for $w=2$, $h=4$, $\ell=2$ over sorted
+configurations $(b_1,b_2)$. Each node shows its value $\Win(b)$. Edge labels
+are the transition probabilities $n_b(v)/w$. Columns group boards by their
+total number of blocks $n$, so every edge goes from level $n$ to level
+$n+1$. Blue nodes are win base cases and red nodes are loss base cases.
+$\Win(b)$ is the weighted sum of its successors' values, which gives
+$\Win(0,0)=0.625$.}
+\label{fig:dag}
+\end{figure}
+
+
+\section{Base cases}
+
+\begin{enumerate}[nosep]
+  \item \textbf{Win:} $b_1 \ge \ell$, i.e.\ all columns have at least $\ell$
+        blocks, so at least $\ell$ rows are complete: $\Win(b)=1$. This is
+        checked first, which settles the $w=1,\ell=h$ tie described above.
+  \item \textbf{Loss:} $b_1<\ell$ and $b_w = h$, i.e.\ some column has reached
+        the top before $\ell$ rows were completed: $\Win(b)=0$.
+\end{enumerate}
+Two instances are settled by these rules at once:
+$\ell = 0$ gives $1$ because the empty board is already a win, and
+$\ell > h$ gives $0$ because no column can exceed $h$, so the game must end
+in a loss. Every other board has $b_1<\ell$ and $b_w<h$ and uses the
+recursive case.
+
+\section{Memoized dynamic programming algorithm}
+
+\begin{algorithm}[H]
+\caption{Memoized DP over sorted configurations}
+\begin{algorithmic}[1]
+\Function{TetrisWin}{$w, h, \ell$}
+  \State $memo \gets$ empty hash table \Comment{key: sorted board (base-$(h{+}1)$ code)}
+  \State \Return \Call{Win}{$(0,0,\dots,0)$}
+\EndFunction
+\Statex
+\Function{Win}{$b$} \Comment{$b$ sorted: $b[1]\le\dots\le b[w]$}
+  \If{$b[1] \ge \ell$} \Return $1$ \Comment{won}
+  \EndIf
+  \If{$b[w] = h$} \Return $0$ \Comment{lost}
+  \EndIf
+  \If{$b \in memo$} \Return $memo[b]$
+  \EndIf
+  \State $p \gets 0$;\quad $i \gets 1$
+  \While{$i \le w$} \Comment{scan runs of equal heights}
+    \State $j \gets i$
+    \While{$j < w$ \textbf{and} $b[j+1] = b[i]$} $j \gets j+1$
+    \EndWhile
+    \State $b' \gets b$;\quad $b'[j] \gets b'[j] + 1$ \Comment{raise last column of the run; $b'$ stays sorted}
+    \State $p \gets p + \frac{j-i+1}{w}\cdot$ \Call{Win}{$b'$}
+    \State $i \gets j+1$
+  \EndWhile
+  \State $memo[b] \gets p$
+  \State \Return $p$
+\EndFunction
+\end{algorithmic}
+\end{algorithm}
+
+Raising the last column of a run keeps the board sorted. Every column after
+the run is strictly taller than $b[j]$, so it is still at least $b[j]+1$.
+
+\section{Time complexity of the memoized algorithm}
+
+\textbf{Number of states.} Memoized boards are sorted, non-terminal boards:
+$w$ heights with $0 \le b_1\le\dots\le b_w \le h-1$. These are multisets of
+size $w$ drawn from the $h$ values $\{0,\dots,h-1\}$, so there are at most
+\[
+  S = \binom{w+h-1}{w}
+\]
+of them. Terminal boards are not stored and cost $O(w)$ each time they are
+reached. Each one is reached from a memoized board, so they add at most a
+constant factor.
+
+\textbf{Work per state.} With memoization, the body of \textsc{Win} (past the
+memo check) runs once per state. One pass over $b$ finds its $k \le
+\min(w,h)$ runs. For each run we build $b'$ and look it up in the hash table,
+which costs $O(w)$ to copy and hash a $w$-height key. (With the base-$(h{+}1)$
+integer code, $b'$ is $\mathrm{code}(b) + (h+1)^{w-j}$ and the update takes
+$O(1)$, but computing the code still takes $O(w)$ in general.) So one state
+costs $O(w + k\cdot w) = O(w\min(w,h))$ time, in expectation for hashing.
+
+\textbf{Total.}
+\[
+  T(w,h) = O\!\left(\binom{w+h-1}{w}\cdot w\cdot \min(w,h)\right),
+  \qquad \text{space } O\!\left(\binom{w+h-1}{w}\cdot w\right).
+\]
+Without sorting, the states would be all $h^w$ ordered vectors, each with $w$
+successors, for $O(h^w w^2)$. For example, $w=h=10$ gives $10^{10}$ ordered
+states but only $\binom{19}{10} = 92{,}378$ sorted ones. The bound is
+polynomial when either dimension is a constant: $O(h^{w}/w!)$ states for
+fixed $w$ and $O(w^{h-1}/(h-1)!)$ for fixed $h$. It still grows
+exponentially when $w$ and $h$ are both large; for boards too large to
+enumerate, the implementation additionally uses an auxiliary DP described in
+the Appendix.
+
+\section{Iteration order for an iterative algorithm}
+
+Every transition goes from a board with $n = \sum_i b_i$ blocks to a board
+with $n+1$ blocks. $\Win(b)$ depends only on boards with \emph{more blocks},
+so a valid order is:
+
+\begin{quote}
+\textbf{Process sorted configurations in decreasing order of their total
+number of blocks $\sum_i b_i$}, from $n = (\ell-1)+(w-1)(h-1)$ (the largest
+total of a non-terminal board, which has $b_1\le\ell-1$ and $b_w\le h-1$) down to $n=0$ (the empty board). Boards with the same
+total do not depend on each other, so they may be processed in any order.
+\end{quote}
+
+When board $b$ with total $n$ is computed, all of its successors have total
+$n+1$. Each successor is either terminal (value $1$ or $0$, read straight from
+the base cases) or was computed in the previous round. The empty board is
+the only board with total $0$, so it is computed last and holds the answer.
+This is the same order as a reverse topological sort of the ``drop a block''
+graph, a DAG whose levels are the block counts (the columns of Figure~\ref{fig:dag}). Only two consecutive levels
+are ever needed, so memory can be reduced to two levels.
+
+\section{Iterative algorithm}
+
+\begin{algorithm}[H]
+\caption{Iterative (bottom-up) DP over sorted configurations}
+\begin{algorithmic}[1]
+\Function{TetrisWinIterative}{$w, h, \ell$}
+  \If{$\ell = 0$} \Return $1$
+  \EndIf
+  \If{$\ell > h$} \Return $0$
+  \EndIf
+  \State $W \gets$ empty table indexed by sorted board
+  \For{$n \gets (\ell-1)+(w-1)(h-1)$ \textbf{downto} $0$}
+    \ForAll{sorted boards $b$ with $b_1 \le \ell-1$,\ $b_1\le\dots\le b_w\le h-1$, $\sum_i b_i = n$}
+      \State $p \gets 0$
+      \ForAll{runs $b[i..j]$ of equal height $v$ in $b$}
+        \State $b' \gets b$ with $b'[j] \gets v+1$ \Comment{sorted, total $n+1$}
+        \If{$b'_1 \ge \ell$} $x \gets 1$ \Comment{win base case}
+        \ElsIf{$b'_w = h$} $x \gets 0$ \Comment{loss base case}
+        \Else\ $x \gets W[b']$ \Comment{computed when processing total $n+1$}
+        \EndIf
+        \State $p \gets p + \frac{j-i+1}{w}\, x$
+      \EndFor
+      \State $W[b] \gets p$
+    \EndFor
+  \EndFor
+  \State \Return $W[(0,\dots,0)]$
+\EndFunction
+\end{algorithmic}
+\end{algorithm}
+
+The boards with a given total $n$ can be listed by a simple recursive
+generator of non-decreasing sequences, or by sorting all configurations by
+their totals once. Either way, the running time matches Section~5:
+$O\bigl(\binom{w+h-1}{w}\, w\min(w,h)\bigr)$.
+
+\appendix
+\renewcommand{\thesection}{A}
+\section*{Appendix: auxiliary DP for very large boards (implementation detail, not part of Questions 1 to 7)}
+
+The program must accept up to 100 rows and columns, where
+$\binom{199}{100}\approx 4.5\times10^{58}$ configurations cannot be
+enumerated. Our code therefore uses the configuration DP above when
+$\binom{w+h-1}{w}\le 10^5$ (at most about 0.1\,s per instance) and otherwise a second dynamic program
+whose running time is polynomial.
+
+This appendix applies for $w\ge2$ and $1\le\ell\le h-1$; the cases $\ell=0$,
+$\ell\ge h$ and $w=1$ are settled directly by the base cases of Section~3.
+
+\textbf{Key observation.} Heights only increase, so the game is won exactly
+when, after some number $N$ of drops, every column has a height in
+$[\ell, h-1]$ and the $N$-th block raised its column from $\ell-1$ to $\ell$.
+At most one column can play that role at a time, so these events are
+disjoint across $N$ and across columns. Write $\beta_q(n,k) =
+\binom{n}{k} q^k (1-q)^{n-k}$ for the probability that exactly $k$ of $n$
+blocks hit one given column when each block hits it with probability $q$.
+Let $A(j, m)$ be the probability that $m$ blocks dropped uniformly into $j$
+columns leave every column with height in $[\ell, h-1]$. Conditioning on the
+number $c$ of blocks in the $j$-th column gives a DP:
+\[
+A(0,0)=1,\quad A(0,m)=0\ (m>0),\qquad
+A(j,m) = \sum_{c=\ell}^{h-1} \beta_{1/j}(m,c)\,A(j-1,m-c).
+\]
+Then, summing over the number $r$ of blocks in the other $w-1$ columns,
+\[
+\Pr[\text{win}] = \sum_{r=(w-1)\ell}^{(w-1)(h-1)}
+    \beta_{1/w}\bigl(r+\ell-1,\ \ell-1\bigr)\; A(w-1, r).
+\]
+Here the first factor is the chance that one fixed column holds exactly
+$\ell-1$ of the first $r+\ell-1$ blocks, and $A(w-1,r)$ is the chance that
+the other $w-1$ columns' $r$ blocks fall in range. The factor $w$ for the
+choice of column cancels the probability $1/w$ that the next block lands in
+it. The table $A$ has $O(w\cdot wh)$ entries, each a sum of at most $h$ terms,
+so the total time is $O(w^2h^2)$ (about $10^8$ basic operations at
+$100\times100$) and the space is $O(wh)$ using two rows. Binomial terms are
+computed from a log-factorial table, so very small probabilities underflow
+smoothly to 0 instead of overflowing.
+
+\section*{Implementation and verification}
+
+\textbf{Code} (\texttt{tetris.cpp}, \texttt{solver.cpp}, \texttt{solver.h}),
+compiled with \texttt{g++ -o tetris *.cpp}. The program reads
+\texttt{input.txt} and writes one probability per line to
+\texttt{output.txt} as a plain decimal with 15 significant digits and no
+trailing zeros (e.g.\ \texttt{0.625}). Scientific notation is never used, so
+very small probabilities keep their leading zeros instead of printing
+as~0. Figure~\ref{fig:flow} shows the program's structure.
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[node distance=0.55cm and 0.9cm,
+  box/.style={draw, rounded corners=2pt, align=center, font=\small,
+              minimum height=0.9cm, inner sep=4pt, fill=gray!6},
+  dec/.style={draw, diamond, aspect=2.4, align=center, font=\small, inner sep=1pt, fill=yellow!10},
+  ed/.style={-{Stealth[length=2mm]}, semithick}]
+  \node[box] (in) {read \texttt{input.txt}\\ $p$, then $(w,h,\ell)$};
+  \node[dec, right=of in] (d) {$\binom{w+h-1}{w}$\\ $\le 10^5$?};
+  \node[box, above right=0.2cm and 1.0cm of d] (cfg) {Configuration DP\\ (memoized, Questions 1 to 7)};
+  \node[box, below right=0.2cm and 1.0cm of d] (bins) {Auxiliary DP\\ $O(w^2h^2)$ (Appendix)};
+  \node[box, right=4.4cm of d] (out) {format as decimal,\\ append to \texttt{output.txt}};
+  \draw[ed] (in) -- (d);
+  \draw[ed] (d) |- node[font=\scriptsize, pos=0.25, left] {yes} (cfg);
+  \draw[ed] (d) |- node[font=\scriptsize, pos=0.25, left] {no} (bins);
+  \draw[ed] (cfg) -| (out);
+  \draw[ed] (bins) -| (out);
+  \draw[ed, dashed, gray] (out.north) |- ++(0,1.15) -| node[font=\scriptsize, pos=0.25, above] {next instance} (in.north);
+\end{tikzpicture}
+\caption{Program structure. \texttt{tetris.cpp} handles input and output;
+\texttt{solver.cpp} holds both dynamic programs and the dispatch rule.}
+\label{fig:flow}
+\end{figure}
+
+
+\textbf{Testing.}
+\begin{itemize}[nosep]
+  \item An independent brute-force program computes exact rational answers
+        over \emph{unsorted} boards. On all 190 instances with $w\le 5$,
+        $h\le 6$, $0\le\ell\le h+1$, plus $(6,5,\cdot)$, $(3,10,\cdot)$ and
+        $(7,4,\cdot)$, both DPs agree with it to a relative error below
+        $1.5\times10^{-14}$.
+  \item The handout examples are reproduced: $(2,4,2)\mapsto 0.625$ and
+        $(2,h,1)\mapsto 1-0.5^{h-1}$ (table below, $h=10$).
+  \item On larger boards the two DPs agree to about $10^{-13}$ relative error
+        (e.g.\ $10\times10$, $12\times9$, $3\times40$, $2\times100$).
+  \item The $100\times100$ results match a Monte Carlo simulation within
+        sampling error, e.g.\ $(100,100,50)$: DP $0.90949$, simulation
+        $0.9100\pm0.006$; $(40,60,25)$: DP $0.94874$, simulation
+        $0.9479\pm0.005$.
+  \item An unoptimized build (\texttt{g++ -o tetris *.cpp}) answers each
+        $100\times100$ instance in about 0.3\,s, and each configuration-DP
+        instance in at most about 0.1\,s.
+\end{itemize}
+
+\vspace{2pt}
+\begin{center}\small
+\begin{tabular}{lccccc}
+\toprule
+$(w,h,\ell)$ & $(2,4,2)$ & $(2,10,1)$ & $(3,5,2)$ & $(10,10,3)$ & $(100,100,50)$\\
+$\Pr[\text{win}]$ & 0.625 & 0.998046875 & 0.565462581923487 & 0.455953512657353 & 0.909488781963199\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\end{document}
